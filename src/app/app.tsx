@@ -8,6 +8,7 @@ import type {
   Session,
   Status,
 } from '@/api/types'
+import { RangePresets } from '@/app/range-presets'
 import {
   presets,
   readUrl,
@@ -21,17 +22,9 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import {
   Tooltip,
   TooltipContent,
@@ -282,40 +275,7 @@ export function App() {
           </div>
           <div className="border-t">
             <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2 sm:px-6">
-              <Select value={preset} onValueChange={selectPreset}>
-                <SelectTrigger
-                  size="sm"
-                  aria-label="Date range"
-                  className="w-32 sm:hidden"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {presets.map((item) => (
-                    <SelectItem key={item.id} value={item.id}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <ToggleGroup
-                type="single"
-                variant="outline"
-                size="sm"
-                value={preset}
-                onValueChange={selectPreset}
-                className="hidden sm:flex"
-              >
-                {presets.map((item) => (
-                  <ToggleGroupItem
-                    key={item.id}
-                    value={item.id}
-                    className="px-3 text-xs"
-                  >
-                    {item.label}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
+              <RangePresets value={preset} onChange={selectPreset} />
               {preset === 'custom' && (
                 <div className="text-muted-foreground flex items-center gap-2 text-xs">
                   <DatePicker
