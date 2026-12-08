@@ -12,7 +12,8 @@
     "lint:fix": "oxlint . --fix",
     "format": "oxfmt .",
     "db:local": "sqld --db-path data.sqld --http-listen-addr 127.0.0.1:8080",
-    "db:schema": "node --env-file=.env scripts/schema.ts",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "node --env-file-if-exists=.env scripts/migrate.ts",
     "bench": "node --env-file=.env scripts/bench.ts"
   },
   "dependencies": {
@@ -25,6 +26,7 @@
     "cmdk": "^1.1.1",
     "cn": "^0.5.2",
     "date-fns": "^4.4.0",
+    "drizzle-orm": "^0.45.4",
     "echarts": "^6.1.0",
     "embla-carousel-react": "^8.6.0",
     "input-otp": "^1.5.0",
@@ -48,6 +50,7 @@
     "@types/node": "^24.19.2",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "drizzle-kit": "^0.31.11",
     "eslint-import-resolver-typescript": "^4.4.5",
     "eslint-plugin-check-file": "^3.3.2",
     "eslint-plugin-import": "^2.32.0",

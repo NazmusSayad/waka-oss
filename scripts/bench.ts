@@ -1,7 +1,7 @@
-import { readFileSync } from 'node:fs'
 import { db, type Statement } from '../src/server/db.ts'
 import { env } from '../src/env.ts'
 import { insertStatements, type Heartbeat } from '../src/server/ingest.ts'
+import { runMigrations } from '../src/server/migrate.ts'
 import { computeParallel } from '../src/server/parallel.ts'
 import { rebuild, textOrNull } from '../src/server/rollups.ts'
 import {
@@ -202,8 +202,7 @@ function shiftDate(date: string, days: number) {
   return shifted.toISOString().slice(0, 10)
 }
 
-const schema = readFileSync(new URL('../src/server/schema.sql', import.meta.url), 'utf8')
-const tables = ['heartbeats', 'day_cache', 'settings']
+const tables = ['heartbeats', 'day_cache', 'settings', '__drizzle_migrations']
 
 const existing = await db.execute('SELECT COUNT(*) FROM heartbeats')
 if (Number(existing.rows[0]?.[0]) !== 0) {
@@ -337,6 +336,6 @@ try {
   console.log(`network round trip from this machine to Turso: ${Math.round(pings.toSorted((a, b) => a - b)[2] ?? 0)} ms`)
 } finally {
   await db.batch(tables.map((table) => `DROP TABLE IF EXISTS ${table}`), 'write')
-  await db.executeMultiple(schema)
+  await runMigrations()
   console.log('fake data deleted, empty schema recreated')
 }
