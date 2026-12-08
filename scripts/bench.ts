@@ -3,7 +3,7 @@ import { db, type Statement } from '../src/server/db.ts'
 import { env } from '../src/env.ts'
 import { insertStatements, type Heartbeat } from '../src/server/ingest.ts'
 import { computeParallel } from '../src/server/parallel.ts'
-import { rebuild } from '../src/server/rollups.ts'
+import { rebuild, textOrNull } from '../src/server/rollups.ts'
 import {
   activityRows,
   dayStatement,
@@ -308,11 +308,12 @@ try {
       }
       sizes[`${name} ${label}`] = response.length
     }
-    const parallel = await pipeline([parallelStatement(from, today, [], 15)], false)
-    const rows = (parallel.results[0]?.rows ?? []).map((row): [number, number] => [
-      Number(decode(row[0] ?? { type: 'null' })),
-      Number(decode(row[1] ?? { type: 'null' })),
-    ])
+    const parallel = await pipeline([parallelStatement(from, today, [], 15, 'project')], false)
+    const rows = (parallel.results[0]?.rows ?? []).map((row) => ({
+      time: Number(decode(row[0] ?? { type: 'null' })),
+      duration: Number(decode(row[1] ?? { type: 'null' })),
+      lane: [textOrNull(decode(row[2] ?? { type: 'null' }))],
+    }))
     const computeStarted = performance.now()
     computeParallel(rows, from, today)
     report[`parallel ${label}`] = {

@@ -1,55 +1,58 @@
 import { useEffect, useState } from 'react'
 import { getJson } from '@/api/get-json'
-import type { ParallelHour, ParallelLevel } from '@/api/types'
+import type { ParallelOverlap } from '@/api/types'
+import type { ParallelDimension } from '@/constants/dimensions'
 import type { Filter, Range } from '@/types/dashboard'
-
-type ParallelData = {
-  hours: ParallelHour[]
-  levels: ParallelLevel[]
-}
 
 export function useParallel(
   range: Range,
   filters: Filter[],
+  dimension: ParallelDimension | null,
   version: string,
   idleTimeoutMinutes: number
 ) {
   const [loaded, setLoaded] = useState<{
     key: string
-    data: ParallelData
+    overlaps: ParallelOverlap[]
   } | null>(null)
   const [failure, setFailure] = useState<{
     key: string
     message: string
   } | null>(null)
-  const query = `from=${range.from}&to=${range.to}&filters=${encodeURIComponent(JSON.stringify(filters))}&v=${version}&idle=${idleTimeoutMinutes}`
+  const query =
+    dimension === null
+      ? null
+      : `from=${range.from}&to=${range.to}&dimension=${dimension}&filters=${encodeURIComponent(JSON.stringify(filters))}&v=${version}&idle=${idleTimeoutMinutes}`
 
   useEffect(() => {
+    if (query === null) {
+      return
+    }
     const controller = new AbortController()
-    async function load() {
+    async function load(key: string) {
       try {
-        const data = await getJson<ParallelData>(
-          `/api/parallel?${query}`,
+        const data = await getJson<{ overlaps: ParallelOverlap[] }>(
+          `/api/parallel?${key}`,
           controller.signal
         )
-        setLoaded({ key: query, data })
+        setLoaded({ key, overlaps: data.overlaps })
       } catch (error) {
         if (controller.signal.aborted) {
           return
         }
         setFailure({
-          key: query,
+          key,
           message: error instanceof Error ? error.message : String(error),
         })
       }
     }
-    void load()
+    void load(query)
     return () => controller.abort()
   }, [query])
 
   return {
-    data: loaded === null ? null : loaded.data,
-    current: loaded?.key === query,
-    error: failure?.key === query ? failure.message : null,
+    overlaps: loaded === null ? null : loaded.overlaps,
+    current: query !== null && loaded?.key === query,
+    error: failure !== null && failure.key === query ? failure.message : null,
   }
 }

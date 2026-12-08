@@ -6,9 +6,9 @@ export function Stat(props: {
   detail?: ReactNode
 }) {
   return (
-    <div className="bg-card flex min-w-0 flex-col gap-1.5 px-5 py-4">
+    <div className="bg-card flex min-w-0 grow basis-40 flex-col gap-1.5 px-4 py-3.5 sm:px-5 sm:py-4">
       <div className="text-muted-foreground text-xs">{props.label}</div>
-      <div className="truncate text-2xl font-semibold tracking-tight tabular-nums">
+      <div className="text-xl font-semibold tracking-tight break-words tabular-nums sm:text-2xl">
         {props.value}
       </div>
       {props.detail !== undefined && (
@@ -20,7 +20,7 @@ export function Stat(props: {
 
 export function StatGrid(props: { children: ReactNode }) {
   return (
-    <div className="bg-border grid grid-cols-2 gap-px overflow-hidden rounded-xl border sm:grid-cols-3 lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none">
+    <div className="bg-border flex flex-wrap gap-px overflow-hidden rounded-xl border">
       {props.children}
     </div>
   )

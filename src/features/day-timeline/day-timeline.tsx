@@ -22,6 +22,7 @@ import {
   buildTimeline,
   filesPerProject,
 } from '@/features/day-timeline/utils/build-timeline'
+import { useIsMobile } from '@/hooks/use-mobile'
 import type { Filter } from '@/types/dashboard'
 import { sum } from '@/utils/aggregate'
 import { addDays, formatClock, formatDate } from '@/utils/date'
@@ -85,14 +86,21 @@ export function DayTimeline(props: {
           ),
     [loaded, props.filters]
   )
+  const compact = useIsMobile()
   const timeline = useMemo(
     () =>
       buildTimeline(
         heartbeats,
         props.status.timezone,
-        props.status.idle_timeout_minutes
+        props.status.idle_timeout_minutes,
+        compact
       ),
-    [heartbeats, props.status.timezone, props.status.idle_timeout_minutes]
+    [
+      heartbeats,
+      props.status.timezone,
+      props.status.idle_timeout_minutes,
+      compact,
+    ]
   )
 
   const loading = loaded?.key !== key && failure?.key !== key

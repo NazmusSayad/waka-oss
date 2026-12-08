@@ -40,7 +40,8 @@ function richSafe(text: string) {
 export function buildTimeline(
   heartbeats: DayHeartbeat[],
   timeZone: string,
-  idleTimeoutMinutes: number
+  idleTimeoutMinutes: number,
+  compact: boolean
 ) {
   const projectTotals = sortedEntries(
     groupSum(
@@ -187,7 +188,15 @@ export function buildTimeline(
   const lastEnd = last === undefined ? 0 : last.time + last.duration
   const max = lastEnd + (3600 - (secondsIntoDay(lastEnd, timeZone) % 3600))
   const span = max - min
-  const interval = span <= 8 * 3600 ? 3600 : span <= 16 * 3600 ? 7200 : 10800
+  const interval = compact
+    ? Math.max(1, Math.ceil(span / 3600 / 4)) * 3600
+    : span <= 8 * 3600
+      ? 3600
+      : span <= 16 * 3600
+        ? 7200
+        : 10800
+  const fileLength = compact ? 18 : 36
+  const nameLength = compact ? 16 : 28
 
   const option = {
     grid: {
@@ -235,9 +244,9 @@ export function buildTimeline(
           }
           if (row.kind === 'file') {
             const name = shortPath(row.name)
-            return `{file|${richSafe(name.length > 36 ? `…${name.slice(-35)}` : name)}}`
+            return `{file|${richSafe(name.length > fileLength ? `…${name.slice(1 - fileLength)}` : name)}}`
           }
-          return `{${row.kind}|${richSafe(row.name.length > 28 ? `${row.name.slice(0, 27)}…` : row.name)}}`
+          return `{${row.kind}|${richSafe(row.name.length > nameLength ? `${row.name.slice(0, nameLength - 1)}…` : row.name)}}`
         },
         rich: {
           sessions: {

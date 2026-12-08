@@ -179,7 +179,7 @@ export function Code(props: {
             No saved files in this range
           </p>
         ) : (
-          <Table className="table-fixed text-xs">
+          <Table className="min-w-[44rem] table-fixed text-xs">
             <TableHeader>
               <TableRow>
                 <TableHead>File</TableHead>

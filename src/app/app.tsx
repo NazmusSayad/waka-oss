@@ -1,5 +1,5 @@
 import { CircleAlert, LogOut, RefreshCw, X } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { getJson } from '@/api/get-json'
 import type {
   ActivityRow,
@@ -21,6 +21,13 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -38,7 +45,6 @@ import { Code } from '@/features/code'
 import { DayTimeline } from '@/features/day-timeline'
 import { Explore } from '@/features/explore'
 import { Overview } from '@/features/overview'
-import { Parallel } from '@/features/parallel'
 import { Patterns } from '@/features/patterns'
 import { Settings } from '@/features/settings'
 import { useAuth } from '@/hooks/use-auth'
@@ -73,6 +79,7 @@ export function App() {
   const [day, setDay] = useState(initial.day)
   const [reloadCount, setReloadCount] = useState(0)
   const [loaded, setLoaded] = useState<Loaded | null>(null)
+  const tabsListRef = useRef<HTMLDivElement>(null)
   const [failure, setFailure] = useState<{
     key: string
     message: string
@@ -145,6 +152,12 @@ export function App() {
   useEffect(() => {
     writeUrl({ view, preset, customFrom, customTo, compare, filters, day })
   }, [view, preset, customFrom, customTo, compare, filters, day])
+
+  useEffect(() => {
+    tabsListRef.current
+      ?.querySelector('[data-state="active"]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [view])
 
   const filtered = useMemo(() => {
     if (loaded === null) {
@@ -222,12 +235,15 @@ export function App() {
         className="min-h-screen gap-0"
       >
         <header className="bg-background/90 sticky top-0 z-10 border-b backdrop-blur">
-          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-6 gap-y-2 px-6 py-2.5">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2.5 sm:px-6">
             <span className="flex items-center gap-2 text-sm font-semibold tracking-tight">
               <span className="bg-primary size-2.5 rounded-[3px]" />
               waka
             </span>
-            <TabsList className="max-w-full overflow-x-auto">
+            <TabsList
+              ref={tabsListRef}
+              className="order-last w-full justify-start overflow-x-auto [scrollbar-width:none] lg:order-none lg:w-fit"
+            >
               {views.map((item) => (
                 <TabsTrigger key={item.id} value={item.id} className="px-3">
                   {item.label}
@@ -237,6 +253,7 @@ export function App() {
             <Button
               variant="outline"
               size="sm"
+              aria-label="Refresh"
               onClick={() => {
                 void fetch('/api/refresh', { method: 'POST' }).finally(() =>
                   setReloadCount((count) => count + 1)
@@ -246,7 +263,7 @@ export function App() {
               className="ml-auto"
             >
               <RefreshCw className={cn(loading && 'animate-spin')} />
-              Refresh
+              <span className="hidden sm:inline">Refresh</span>
             </Button>
             {loaded !== null && (
               <Settings
@@ -264,13 +281,30 @@ export function App() {
             </Button>
           </div>
           <div className="border-t">
-            <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-4 gap-y-2 px-6 py-2">
+            <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2 sm:px-6">
+              <Select value={preset} onValueChange={selectPreset}>
+                <SelectTrigger
+                  size="sm"
+                  aria-label="Date range"
+                  className="w-32 sm:hidden"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {presets.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <ToggleGroup
                 type="single"
                 variant="outline"
                 size="sm"
                 value={preset}
                 onValueChange={selectPreset}
+                className="hidden sm:flex"
               >
                 {presets.map((item) => (
                   <ToggleGroupItem
@@ -370,7 +404,7 @@ export function App() {
 
         <main
           className={cn(
-            'mx-auto w-full max-w-[1440px] px-6 py-5 transition-opacity',
+            'mx-auto w-full max-w-[1440px] px-4 py-4 transition-opacity sm:px-6 sm:py-5',
             loading && loaded !== null && 'opacity-60'
           )}
         >
@@ -433,6 +467,8 @@ export function App() {
                 </TabsContent>
                 <TabsContent value="explore">
                   <Explore
+                    status={loaded.status}
+                    filters={filters}
                     rows={filtered.rows}
                     previousRows={filtered.previousRows}
                     range={loaded.range}
@@ -476,14 +512,6 @@ export function App() {
                     range={loaded.range}
                     filters={filters}
                     onFilter={addFilter}
-                  />
-                </TabsContent>
-                <TabsContent value="parallel">
-                  <Parallel
-                    status={loaded.status}
-                    range={loaded.range}
-                    filters={filters}
-                    onOpenDay={openDay}
                   />
                 </TabsContent>
                 <TabsContent value="branches">

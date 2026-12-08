@@ -5,8 +5,9 @@ import { Chart } from '@/components/chart'
 import { Delta } from '@/components/delta'
 import { EmptyState } from '@/components/empty-state'
 import { Panel } from '@/components/panel'
+import { ParallelSummary } from '@/components/parallel-summary'
 import { Stat, StatGrid } from '@/components/stat'
-import type { Dimension } from '@/constants/dimensions'
+import { parallelNouns, type Dimension } from '@/constants/dimensions'
 import { useParallel } from '@/hooks/use-parallel'
 import type { Filter, Range } from '@/types/dashboard'
 import { groupSum, sortedEntries, sum } from '@/utils/aggregate'
@@ -18,8 +19,13 @@ import {
 } from '@/utils/buckets'
 import { colorFor, cssColor } from '@/utils/colors'
 import { addDays, daysBetween, formatRange, previousRange } from '@/utils/date'
-import { formatDuration, formatPercent, label } from '@/utils/format'
+import { formatDuration, label } from '@/utils/format'
 import { hoursAxis } from '@/utils/hours-axis'
+import {
+  parallelBuckets,
+  parallelSeriesName,
+  timeTooltip,
+} from '@/utils/parallel'
 
 function totalBetween(totals: Map<string, number>, from: string, to: string) {
   let total = 0
@@ -42,11 +48,6 @@ function breakdown(
     (row) => row[dimension],
     (row) => row.seconds
   )
-  const lanes = groupSum(
-    rows,
-    (row) => row[dimension],
-    (row) => row.lane_seconds
-  )
   return sortedEntries(
     groupSum(
       rows,
@@ -56,7 +57,6 @@ function breakdown(
   ).map((entry) => ({
     key: entry[0],
     seconds: entry[1],
-    laneSeconds: lanes.get(entry[0]) ?? 0,
     previous: compare ? (previous.get(entry[0]) ?? 0) : null,
   }))
 }
@@ -81,6 +81,7 @@ export function Overview(props: {
   const parallel = useParallel(
     props.range,
     props.filters,
+    'project',
     props.status.version,
     props.status.idle_timeout_minutes
   )
@@ -95,7 +96,6 @@ export function Overview(props: {
   )
   const total = sum(props.rows, (row) => row.seconds)
   const previousTotal = sum(props.previousRows, (row) => row.seconds)
-  const laneTotal = sum(props.rows, (row) => row.lane_seconds)
   const days = daysBetween(props.range.from, props.range.to) + 1
   const activeDays = new Set(
     props.rows.filter((row) => row.seconds > 0).map((row) => row.date)
@@ -158,6 +158,17 @@ export function Overview(props: {
       (row) => bucketOf(row, granularity),
       (row) => row.seconds
     )
+    const parallelTotals = parallelBuckets(parallel.overlaps ?? [], granularity)
+    const parallelSeries = {
+      type: 'line',
+      name: parallelSeriesName,
+      color: cssColor('--foreground'),
+      symbolSize: 5,
+      showSymbol: buckets.length <= 31,
+      lineStyle: { width: 1.5 },
+      z: 10,
+      data: buckets.map((bucket) => parallelTotals.get(bucket)?.seconds ?? 0),
+    }
     const previousSeries = {
       type: 'line',
       name: 'Previous period',
@@ -175,7 +186,17 @@ export function Overview(props: {
         tooltip: {
           trigger: 'axis',
           axisPointer: { type: 'shadow' },
-          valueFormatter: (value: number) => formatDuration(value),
+          confine: true,
+          formatter: (
+            params: Parameters<typeof timeTooltip>[0] & { dataIndex: number }[]
+          ) => {
+            const bucket = buckets[params[0]?.dataIndex ?? -1] ?? ''
+            return timeTooltip(
+              params,
+              currentTotals.get(bucket) ?? 0,
+              parallelTotals.get(bucket)
+            )
+          },
         },
         xAxis: {
           type: 'category',
@@ -188,10 +209,20 @@ export function Overview(props: {
             ...(props.compare ? previousTotals.values() : [])
           )
         ),
-        series: props.compare ? [...series, previousSeries] : series,
+        series: [
+          ...series,
+          ...(parallel.overlaps === null ? [] : [parallelSeries]),
+          ...(props.compare ? [previousSeries] : []),
+        ],
       },
     }
-  }, [props.rows, props.previousRows, props.range, props.compare])
+  }, [
+    props.rows,
+    props.previousRows,
+    props.range,
+    props.compare,
+    parallel.overlaps,
+  ])
 
   const last = props.status.last_heartbeat
   const workingNow =
@@ -307,18 +338,6 @@ export function Overview(props: {
           }
         />
         <Stat
-          label="Across lanes"
-          value={formatDuration(laneTotal)}
-          detail={`${total === 0 ? '—' : `${(laneTotal / total).toFixed(2)}×`} time · ${
-            parallel.current && parallel.data !== null
-              ? formatPercent(
-                  sum(parallel.data.hours, (hour) => hour.parallel_seconds),
-                  sum(parallel.data.hours, (hour) => hour.wall_seconds)
-                )
-              : '…'
-          } with 2+ lanes`}
-        />
-        <Stat
           label="Daily average"
           value={formatDuration(activeDays === 0 ? 0 : total / activeDays)}
           detail={`per active day · ${activeDays} of ${days} days active`}
@@ -337,24 +356,35 @@ export function Overview(props: {
             }
             description={
               daily.granularity === 'hour'
-                ? 'By project'
-                : 'By project · click a day to open its timeline'
+                ? 'By project · the line is parallel time, when 2 or more projects were active at once'
+                : 'By project · the line is parallel time, when 2 or more projects were active at once · click a day to open its timeline'
             }
           >
-            <Chart
-              option={daily.option}
-              height={280}
-              onClick={(event) => {
-                const bucket = daily.buckets[event.dataIndex]
-                if (
-                  daily.granularity === 'day' &&
-                  event.seriesType === 'bar' &&
-                  bucket !== undefined
-                ) {
-                  props.onOpenDay(bucket)
-                }
-              }}
-            />
+            <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_10rem]">
+              <ParallelSummary
+                realSeconds={total}
+                overlaps={parallel.overlaps}
+                current={parallel.current}
+                error={parallel.error}
+                noun={parallelNouns.project}
+              />
+              <div className="min-w-0 lg:order-first">
+                <Chart
+                  option={daily.option}
+                  height={280}
+                  onClick={(event) => {
+                    const bucket = daily.buckets[event.dataIndex]
+                    if (
+                      daily.granularity === 'day' &&
+                      event.seriesType === 'bar' &&
+                      bucket !== undefined
+                    ) {
+                      props.onOpenDay(bucket)
+                    }
+                  }}
+                />
+              </div>
+            </div>
           </Panel>
           <div className="grid gap-4 lg:grid-cols-2">
             <Panel

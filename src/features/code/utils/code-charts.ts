@@ -165,7 +165,13 @@ export function codeCharts(rows: ActivityRow[], files: FileRow[]) {
       axisPointer: { type: 'shadow' },
       valueFormatter: (value: number) => `${formatNumber(value)} lines`,
     },
-    xAxis: { type: 'value' },
+    xAxis: {
+      type: 'value',
+      axisLabel: {
+        formatter: (value: number) =>
+          new Intl.NumberFormat('en-US', { notation: 'compact' }).format(value),
+      },
+    },
     yAxis: { type: 'category', inverse: true, data: lineProjects.map(label) },
     series: [
       {

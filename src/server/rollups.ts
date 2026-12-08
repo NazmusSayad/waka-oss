@@ -1,7 +1,8 @@
 import { gunzipSync, gzipSync } from 'node:zlib'
+import { parallelDimensions, type ParallelDimension } from '../constants/dimensions.ts'
 import { idleTimeouts } from '../constants/idle-timeouts.ts'
 import { db, type Statement } from './db.ts'
-import { computeParallel } from './parallel.ts'
+import { computeParallel, laneOf } from './parallel.ts'
 import { localTime } from './time.ts'
 
 type Read = (statements: Statement[]) => Promise<ArrayLike<unknown>[][]>
@@ -24,7 +25,6 @@ export type DayActivity = {
   ai_input_tokens: number
   ai_output_tokens: number
   seconds: number[]
-  lane_seconds: number[]
 }
 
 export type DayFile = {
@@ -45,10 +45,7 @@ export type DayDependency = {
   seconds: number[]
 }
 
-export type DayParallel = {
-  hours: { hour: number; wall_seconds: number; lane_seconds: number; parallel_seconds: number; peak_lanes: number }[]
-  levels: { lanes: number; seconds: number }[]
-}
+export type DayParallel = Record<ParallelDimension, { hour: number; lanes: (string | null)[][]; seconds: number }[]>
 
 export type DaySession = {
   start: number
@@ -70,7 +67,7 @@ const saveDay = `INSERT INTO day_cache (date, chain_end, activity, files, depend
     dependencies = excluded.dependencies, sessions = excluded.sessions, parallel = excluded.parallel`
 
 const heartbeatColumns = `time, entity, type, category, project, branch, language, is_write,
-  human_line_changes, ai_line_changes, ai_session, ai_input_tokens, ai_output_tokens, editor, os, machine,
+  human_line_changes, ai_line_changes, ai_input_tokens, ai_output_tokens, editor, os, machine,
   local_date, local_hour, id`
 
 function followingStatement(after: number): Statement {
@@ -160,9 +157,9 @@ async function buildDay(date: string, read: Read): Promise<Statement> {
       args: [date],
     },
     {
-      sql: `SELECT time, id, ai_session FROM heartbeats WHERE local_date = ?1 AND local_hour >= ?2
+      sql: `SELECT time, id, project, branch, language FROM heartbeats WHERE local_date = ?1 AND local_hour >= ?2
         UNION ALL
-        SELECT time, id, ai_session FROM heartbeats WHERE local_date = ?3 AND local_hour <= ?4`,
+        SELECT time, id, project, branch, language FROM heartbeats WHERE local_date = ?3 AND local_hour <= ?4`,
       args: [shiftDate(date, -1), 24 - parallelEdgeHours, shiftDate(date, 1), parallelEdgeHours],
     },
   ])
@@ -171,42 +168,45 @@ async function buildDay(date: string, read: Read): Promise<Statement> {
     .toSorted((a, b) => a.time - b.time || a.id - b.id)
 
   const parallelWindow = [
-    ...item(day, 2).map((row) => ({ time: number(row[0]), id: number(row[1]), ai_session: textOrNull(row[2]) })),
+    ...item(day, 2).map((row) => ({
+      time: number(row[0]),
+      id: number(row[1]),
+      project: textOrNull(row[2]),
+      branch: textOrNull(row[3]),
+      language: textOrNull(row[4]),
+    })),
     ...heartbeats,
   ].toSorted((a, b) => a.time - b.time || a.id - b.id)
-  const parallelLanes = parallelWindow.map(() => Infinity)
-  const nextInParallelLane = new Map<string | null, number>()
-  for (let index = parallelWindow.length - 1; index >= 0; index--) {
-    const heartbeat = item(parallelWindow, index)
-    const next = nextInParallelLane.get(heartbeat.ai_session)
-    if (next !== undefined) {
-      parallelLanes[index] = item(parallelWindow, next).time - heartbeat.time
-    }
-    nextInParallelLane.set(heartbeat.ai_session, index)
-  }
-  const parallel: DayParallel[] = idleSeconds.map((idle) => {
-    const lanes: [number, number][] = []
-    for (let index = 0; index < parallelWindow.length; index++) {
-      const lane = item(parallelLanes, index)
-      if (lane > 0 && lane <= idle) {
-        lanes.push([item(parallelWindow, index).time, lane])
+  const laneSpans = parallelDimensions.map((dimension) => {
+    const spans: { time: number; duration: number; lane: (string | null)[] }[] = []
+    const nextInLane = new Map<string, number>()
+    for (let index = parallelWindow.length - 1; index >= 0; index--) {
+      const heartbeat = item(parallelWindow, index)
+      const lane = laneOf(heartbeat, dimension)
+      const key = JSON.stringify(lane)
+      const next = nextInLane.get(key)
+      if (next !== undefined && next > heartbeat.time) {
+        spans.push({ time: heartbeat.time, duration: next - heartbeat.time, lane })
       }
+      nextInLane.set(key, heartbeat.time)
     }
-    const result = computeParallel(lanes, date, date)
-    return {
-      hours: result.hours.map((hour) => ({
-        hour: hour.hour,
-        wall_seconds: round(hour.wall_seconds),
-        lane_seconds: round(hour.lane_seconds),
-        parallel_seconds: round(hour.parallel_seconds),
-        peak_lanes: hour.peak_lanes,
-      })),
-      levels: result.levels.map((level) => ({ lanes: level.lanes, seconds: round(level.seconds) })),
+    return spans
+  })
+  const parallel = idleSeconds.map((idle) => {
+    const result: DayParallel = { project: [], branch: [], language: [] }
+    for (let index = 0; index < parallelDimensions.length; index++) {
+      const spans = item(laneSpans, index).filter((span) => span.duration <= idle)
+      result[item(parallelDimensions, index)] = computeParallel(spans, date, date).map((overlap) => ({
+        hour: overlap.hour,
+        lanes: overlap.lanes,
+        seconds: round(overlap.seconds),
+      }))
     }
+    return result
   })
 
   if (heartbeats.length === 0) {
-    if (parallel.every((result) => result.hours.length === 0)) {
+    if (parallel.every((result) => parallelDimensions.every((dimension) => result[dimension].length === 0))) {
       return { sql: 'DELETE FROM day_cache WHERE date = ?1', args: [date] }
     }
     return { sql: saveDay, args: [date, null, pack([]), pack([]), pack([]), pack(idleSeconds.map(() => [])), pack(parallel)] }
@@ -228,16 +228,6 @@ async function buildDay(date: string, read: Read): Promise<Statement> {
     const next = all[index + 1]
     return next === undefined ? Infinity : next.time - heartbeat.time
   })
-  const laneGaps = all.map(() => Infinity)
-  const nextInLane = new Map<string | null, number>()
-  for (let index = all.length - 1; index >= 0; index--) {
-    const heartbeat = item(all, index)
-    const next = nextInLane.get(heartbeat.ai_session)
-    if (next !== undefined) {
-      laneGaps[index] = item(all, next).time - heartbeat.time
-    }
-    nextInLane.set(heartbeat.ai_session, index)
-  }
   const chainEnds = all.map((heartbeat) => heartbeat.time)
   for (let index = all.length - 2; index >= 0; index--) {
     if (item(gaps, index) <= maxIdle) {
@@ -317,12 +307,10 @@ async function buildDay(date: string, read: Read): Promise<Statement> {
       ...counters(),
       ai_input_tokens: 0,
       ai_output_tokens: 0,
-      lane_seconds: idleSeconds.map(() => 0),
     }
     count(activityRow, heartbeat, gap)
     activityRow.ai_input_tokens += heartbeat.ai_input_tokens ?? 0
     activityRow.ai_output_tokens += heartbeat.ai_output_tokens ?? 0
-    addDurations(activityRow.lane_seconds, item(laneGaps, index))
     activity.set(activityId, activityRow)
 
     const fileId = JSON.stringify([heartbeat.project, heartbeat.entity, heartbeat.type, heartbeat.language])
@@ -355,7 +343,7 @@ async function buildDay(date: string, read: Read): Promise<Statement> {
     args: [
       date,
       item(chainEnds, heartbeats.length - 1),
-      pack([...activity.values()].map((row) => ({ ...row, seconds: row.seconds.map(round), lane_seconds: row.lane_seconds.map(round) }))),
+      pack([...activity.values()].map((row) => ({ ...row, seconds: row.seconds.map(round) }))),
       pack([...files.values()].map((row) => ({ ...row, seconds: row.seconds.map(round) }))),
       pack([...dependencies.values()].map((row) => ({ ...row, seconds: row.seconds.map(round) }))),
       pack(sessions),
@@ -448,15 +436,14 @@ function parseHeartbeat(row: ArrayLike<unknown>) {
     is_write: numberOrNull(row[7]),
     human_line_changes: numberOrNull(row[8]),
     ai_line_changes: numberOrNull(row[9]),
-    ai_session: textOrNull(row[10]),
-    ai_input_tokens: numberOrNull(row[11]),
-    ai_output_tokens: numberOrNull(row[12]),
-    editor: textOrNull(row[13]),
-    os: textOrNull(row[14]),
-    machine: textOrNull(row[15]),
-    local_date: text(row[16]),
-    local_hour: number(row[17]),
-    id: number(row[18]),
+    ai_input_tokens: numberOrNull(row[10]),
+    ai_output_tokens: numberOrNull(row[11]),
+    editor: textOrNull(row[12]),
+    os: textOrNull(row[13]),
+    machine: textOrNull(row[14]),
+    local_date: text(row[15]),
+    local_hour: number(row[16]),
+    id: number(row[17]),
   }
 }
 

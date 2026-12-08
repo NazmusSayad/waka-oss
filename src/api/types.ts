@@ -34,7 +34,6 @@ export type ActivityRow = {
   ai_lines: number
   ai_input_tokens: number
   ai_output_tokens: number
-  lane_seconds: number
 }
 
 export type Session = {
@@ -84,16 +83,9 @@ export type DayHeartbeat = {
   ai_line_changes: number | null
 }
 
-export type ParallelHour = {
+export type ParallelOverlap = {
   date: string
   hour: number
-  wall_seconds: number
-  lane_seconds: number
-  parallel_seconds: number
-  peak_lanes: number
-}
-
-export type ParallelLevel = {
-  lanes: number
+  lanes: (string | null)[][]
   seconds: number
 }

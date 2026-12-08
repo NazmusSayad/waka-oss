@@ -1,61 +1,66 @@
+import type { ParallelDimension } from '../constants/dimensions.ts'
 import { localTime } from './time.ts'
 
-export function computeParallel(heartbeats: [number, number][], from: string, to: string) {
-  const events: [number, number][] = []
-  for (const [time, laneDuration] of heartbeats) {
-    events.push([time, 1], [time + laneDuration, -1])
-  }
-  events.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+type Lane = (string | null)[]
 
-  const hours = new Map<string, { date: string; hour: number } & ParallelHour>()
-  const levels = new Map<number, number>()
-  let active = 0
+export function laneOf(
+  heartbeat: { project: string | null; branch: string | null; language: string | null },
+  dimension: ParallelDimension
+): Lane {
+  if (dimension === 'branch') {
+    return [heartbeat.project, heartbeat.branch]
+  }
+  return [heartbeat[dimension]]
+}
+
+export function computeParallel(spans: { time: number; duration: number; lane: Lane }[], from: string, to: string) {
+  const lanes = new Map<string, Lane>()
+  const events: { time: number; delta: number; lane: string }[] = []
+  for (const span of spans) {
+    const lane = JSON.stringify(span.lane)
+    lanes.set(lane, span.lane)
+    events.push({ time: span.time, delta: 1, lane }, { time: span.time + span.duration, delta: -1, lane })
+  }
+  events.sort((a, b) => a.time - b.time || a.delta - b.delta)
+
+  const overlaps = new Map<string, { date: string; hour: number; lanes: Lane[]; seconds: number }>()
+  const active = new Map<string, number>()
   let previous = 0
   let slot = Number.NEGATIVE_INFINITY
   let local = { date: '', hour: 0 }
-  for (const [time, delta] of events) {
-    if (active > 0 && time > previous) {
+  for (const event of events) {
+    if (active.size > 1 && event.time > previous) {
       const currentSlot = Math.floor(previous / 900)
       if (currentSlot !== slot) {
         slot = currentSlot
         local = localTime(slot * 900)
       }
       if (local.date >= from && local.date <= to) {
-        const seconds = time - previous
-        const key = `${local.date} ${String(local.hour).padStart(2, '0')}`
-        const hour = hours.get(key) ?? {
+        const keys = [...active.keys()].toSorted()
+        const id = JSON.stringify([local.date, local.hour, keys])
+        const overlap = overlaps.get(id) ?? {
           date: local.date,
           hour: local.hour,
-          wall_seconds: 0,
-          lane_seconds: 0,
-          parallel_seconds: 0,
-          peak_lanes: 0,
+          lanes: keys.map((key) => {
+            const lane = lanes.get(key)
+            if (lane === undefined) {
+              throw new Error(`unknown lane ${key}`)
+            }
+            return lane
+          }),
+          seconds: 0,
         }
-        hour.wall_seconds += seconds
-        hour.lane_seconds += seconds * active
-        if (active > 1) {
-          hour.parallel_seconds += seconds
-        }
-        hour.peak_lanes = Math.max(hour.peak_lanes, active)
-        hours.set(key, hour)
-        levels.set(active, (levels.get(active) ?? 0) + seconds)
+        overlap.seconds += event.time - previous
+        overlaps.set(id, overlap)
       }
     }
-    active += delta
-    previous = time
+    const count = (active.get(event.lane) ?? 0) + event.delta
+    if (count === 0) {
+      active.delete(event.lane)
+    } else {
+      active.set(event.lane, count)
+    }
+    previous = event.time
   }
-
-  return {
-    hours: [...hours.entries()].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, hour]) => hour),
-    levels: [...levels.entries()]
-      .toSorted(([a], [b]) => a - b)
-      .map(([lanes, seconds]) => ({ lanes, seconds })),
-  }
-}
-
-type ParallelHour = {
-  wall_seconds: number
-  lane_seconds: number
-  parallel_seconds: number
-  peak_lanes: number
+  return [...overlaps.values()]
 }

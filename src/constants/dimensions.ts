@@ -19,3 +19,13 @@ export const dimensionLabels: Record<Dimension, string> = {
   os: 'OS',
   machine: 'Machine',
 }
+
+export const parallelDimensions = ['project', 'branch', 'language'] as const
+
+export type ParallelDimension = (typeof parallelDimensions)[number]
+
+export const parallelNouns: Record<ParallelDimension, string> = {
+  project: 'projects',
+  branch: 'branches',
+  language: 'languages',
+}
