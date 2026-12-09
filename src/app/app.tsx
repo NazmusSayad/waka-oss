@@ -420,15 +420,12 @@ export function App() {
                     recentRows={filtered.recentRows}
                     range={loaded.range}
                     compare={compare}
-                    filters={filters}
                     onFilter={addFilter}
                     onOpenDay={openDay}
                   />
                 </TabsContent>
                 <TabsContent value="explore">
                   <Explore
-                    status={loaded.status}
-                    filters={filters}
                     rows={filtered.rows}
                     previousRows={filtered.previousRows}
                     range={loaded.range}

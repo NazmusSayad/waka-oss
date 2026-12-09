@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import type { ActivityRow, Status } from '@/api/types'
+import type { ActivityRow } from '@/api/types'
 import { BarList } from '@/components/bar-list'
 import { Chart } from '@/components/chart'
 import { EmptyState } from '@/components/empty-state'
@@ -17,28 +17,16 @@ import {
   dimensionLabels,
   dimensions,
   parallelDimensions,
-  parallelNouns,
   type Dimension,
 } from '@/constants/dimensions'
 import { nodeLabel, sankey } from '@/features/explore/utils/sankey'
-import { useParallel } from '@/hooks/use-parallel'
 import { cn } from '@/lib/utils'
-import type { Filter, Range } from '@/types/dashboard'
+import type { Range } from '@/types/dashboard'
 import { groupSum, sortedEntries, sum } from '@/utils/aggregate'
-import {
-  bucketOf,
-  bucketsFor,
-  formatBucket,
-  granularityFor,
-} from '@/utils/buckets'
+import { bucketsFor, granularityFor } from '@/utils/buckets'
 import { colorFor, cssColor } from '@/utils/colors'
 import { formatDuration, formatPercent, label } from '@/utils/format'
-import { hoursAxis } from '@/utils/hours-axis'
-import {
-  parallelBuckets,
-  parallelSeriesName,
-  timeTooltip,
-} from '@/utils/parallel'
+import { timeBars } from '@/utils/parallel'
 
 type Slice = { key: string | null; other: boolean; seconds: number }
 
@@ -65,8 +53,6 @@ function sliceColor(slice: Slice) {
 }
 
 export function Explore(props: {
-  status: Status
-  filters: Filter[]
   rows: ActivityRow[]
   previousRows: ActivityRow[]
   range: Range
@@ -76,13 +62,6 @@ export function Explore(props: {
   const [dimension, setDimension] = useState<Dimension>('project')
   const parallelDimension =
     parallelDimensions.find((item) => item === dimension) ?? null
-  const parallel = useParallel(
-    props.range,
-    props.filters,
-    parallelDimension,
-    props.status.version,
-    props.status.idle_timeout_minutes
-  )
 
   const breakdown = useMemo(() => {
     const entries = sortedEntries(
@@ -125,76 +104,29 @@ export function Explore(props: {
         },
       ],
     }
-    const bucketTotals = groupSum(
-      props.rows,
-      (row) => bucketOf(row, granularity),
-      (row) => row.seconds
-    )
-    const parallelTotals = parallelBuckets(parallel.overlaps ?? [], granularity)
-    const area = {
-      grid: { left: 8, right: 8, top: 36, bottom: 8, containLabel: true },
-      legend: { top: 0, left: 0, type: 'scroll' },
-      tooltip: {
-        trigger: 'axis',
-        confine: true,
-        formatter: (
-          params: Parameters<typeof timeTooltip>[0] & { dataIndex: number }[]
-        ) => {
-          const bucket = buckets[params[0]?.dataIndex ?? -1] ?? ''
-          return timeTooltip(
-            params,
-            bucketTotals.get(bucket) ?? 0,
-            parallelDimension === null ? undefined : parallelTotals.get(bucket)
+    const bars = timeBars({
+      slices: slices.map((slice) => ({
+        name: sliceName(slice),
+        color: sliceColor(slice),
+        rows: props.rows.filter((row) =>
+          slice.other
+            ? !topKeys.includes(row[dimension])
+            : row[dimension] === slice.key
+        ),
+      })),
+      buckets,
+      granularity,
+      parallel: parallelDimension,
+      extraSeries: [],
+    })
+    const parallelTotals =
+      parallelDimension === null
+        ? null
+        : groupSum(
+            props.rows,
+            (row) => row[dimension],
+            (row) => row.parallel_seconds[parallelDimension]
           )
-        },
-      },
-      xAxis: {
-        type: 'category',
-        boundaryGap: false,
-        data: buckets.map((bucket) => formatBucket(bucket, granularity)),
-      },
-      yAxis: hoursAxis(Math.max(0, ...bucketTotals.values())),
-      series: [
-        ...slices.map((slice) => {
-          const totals = groupSum(
-            props.rows.filter((row) =>
-              slice.other
-                ? !topKeys.includes(row[dimension])
-                : row[dimension] === slice.key
-            ),
-            (row) => bucketOf(row, granularity),
-            (row) => row.seconds
-          )
-          return {
-            type: 'line',
-            name: sliceName(slice),
-            stack: 'total',
-            color: sliceColor(slice),
-            symbol: 'none',
-            triggerLineEvent: true,
-            lineStyle: { width: 1, color: cssColor('--card') },
-            areaStyle: { opacity: 1 },
-            data: buckets.map((bucket) => totals.get(bucket) ?? 0),
-          }
-        }),
-        ...(parallelDimension === null || parallel.overlaps === null
-          ? []
-          : [
-              {
-                type: 'line',
-                name: parallelSeriesName,
-                color: cssColor('--foreground'),
-                symbolSize: 5,
-                showSymbol: buckets.length <= 31,
-                lineStyle: { width: 1.5 },
-                z: 10,
-                data: buckets.map(
-                  (bucket) => parallelTotals.get(bucket)?.seconds ?? 0
-                ),
-              },
-            ]),
-      ],
-    }
     return {
       total,
       slices,
@@ -203,9 +135,15 @@ export function Explore(props: {
         key: entry[0],
         seconds: entry[1],
         previous: props.compare ? (previous.get(entry[0]) ?? 0) : null,
+        parallel:
+          parallelTotals === null ? null : (parallelTotals.get(entry[0]) ?? 0),
       })),
+      parallelTotal:
+        parallelDimension === null
+          ? null
+          : sum(props.rows, (row) => row.parallel_seconds[parallelDimension]),
       donut,
-      area,
+      bars,
     }
   }, [
     props.rows,
@@ -214,7 +152,6 @@ export function Explore(props: {
     props.compare,
     dimension,
     parallelDimension,
-    parallel.overlaps,
   ])
 
   const flow = useMemo(() => {
@@ -346,7 +283,7 @@ export function Explore(props: {
         description={
           parallelDimension === null
             ? `Per ${breakdown.granularity} · top 8 stacked`
-            : `Per ${breakdown.granularity} · top 8 stacked · the line is parallel time, when 2 or more ${parallelNouns[parallelDimension]} were active at once`
+            : `Per ${breakdown.granularity} · top 8 stacked · solid bar is real time · striped bar is parallel time, each ${dimensionLabels[dimension].toLowerCase()} timed from its own heartbeats`
         }
       >
         <div
@@ -355,21 +292,21 @@ export function Explore(props: {
             parallelDimension !== null && 'lg:grid-cols-[minmax(0,1fr)_10rem]'
           )}
         >
-          {parallelDimension !== null && (
+          {breakdown.parallelTotal !== null && (
             <ParallelSummary
               realSeconds={breakdown.total}
-              overlaps={parallel.overlaps}
-              current={parallel.current}
-              error={parallel.error}
-              noun={parallelNouns[parallelDimension]}
+              parallelSeconds={breakdown.parallelTotal}
             />
           )}
           <div className="min-w-0 lg:order-first">
             <Chart
-              option={breakdown.area}
+              option={breakdown.bars}
               height={300}
               onClick={(event) => {
-                const slice = breakdown.slices[event.seriesIndex ?? -1]
+                const slice =
+                  breakdown.slices[
+                    (event.seriesIndex ?? -1) % breakdown.slices.length
+                  ]
                 if (slice !== undefined && !slice.other) {
                   props.onFilter(dimension, slice.key)
                 }

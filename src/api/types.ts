@@ -1,3 +1,5 @@
+import type { ParallelDimension } from '@/constants/dimensions'
+
 export type Status = {
   timezone: string
   today: string
@@ -34,6 +36,7 @@ export type ActivityRow = {
   ai_lines: number
   ai_input_tokens: number
   ai_output_tokens: number
+  parallel_seconds: Record<ParallelDimension, number>
 }
 
 export type Session = {
@@ -81,11 +84,4 @@ export type DayHeartbeat = {
   lineno: number | null
   human_line_changes: number | null
   ai_line_changes: number | null
-}
-
-export type ParallelOverlap = {
-  date: string
-  hour: number
-  lanes: (string | null)[][]
-  seconds: number
 }

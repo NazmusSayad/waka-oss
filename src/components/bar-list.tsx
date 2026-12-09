@@ -6,6 +6,7 @@ import { formatDuration, formatPercent, label } from '@/utils/format'
 export type BarItem = {
   key: string | null
   seconds: number
+  parallel: number | null
   previous: number | null
 }
 
@@ -29,6 +30,9 @@ export function BarList(props: {
       <li className="text-muted-foreground flex items-center gap-2.5 px-2.5 text-[11px]">
         <span className="flex-1" />
         <span className="w-16 text-right">Time</span>
+        {visible[0]?.parallel !== null && (
+          <span className="w-16 text-right">Parallel</span>
+        )}
         {visible[0]?.previous !== null && <span className="w-28" />}
       </li>
       {visible.map((item) => (
@@ -63,6 +67,11 @@ export function BarList(props: {
             <span className="relative w-16 text-right tabular-nums">
               {formatDuration(item.seconds)}
             </span>
+            {item.parallel !== null && (
+              <span className="text-muted-foreground relative w-16 text-right tabular-nums">
+                {formatDuration(item.parallel)}
+              </span>
+            )}
             {item.previous !== null && (
               <span className="relative w-28 text-right text-[11px] whitespace-nowrap">
                 <Delta

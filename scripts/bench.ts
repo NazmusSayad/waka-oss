@@ -2,15 +2,13 @@ import { db, type Statement } from '../src/server/db.ts'
 import { env } from '../src/env.ts'
 import { insertStatements, type Heartbeat } from '../src/server/ingest.ts'
 import { runMigrations } from '../src/server/migrate.ts'
-import { computeParallel } from '../src/server/parallel.ts'
-import { rebuild, textOrNull } from '../src/server/rollups.ts'
+import { rebuild } from '../src/server/rollups.ts'
 import {
   activityRows,
   dayStatement,
   daysStatement,
   dependencyRows,
   fileRows,
-  parallelStatement,
   sessionRows,
 } from '../src/server/stats.ts'
 import { localTime } from '../src/server/time.ts'
@@ -306,20 +304,6 @@ try {
         js_ms: Math.round(performance.now() - buildStarted),
       }
       sizes[`${name} ${label}`] = response.length
-    }
-    const parallel = await pipeline([parallelStatement(from, today, [], 15, 'project')], false)
-    const rows = (parallel.results[0]?.rows ?? []).map((row) => ({
-      time: Number(decode(row[0] ?? { type: 'null' })),
-      duration: Number(decode(row[1] ?? { type: 'null' })),
-      lane: [textOrNull(decode(row[2] ?? { type: 'null' }))],
-    }))
-    const computeStarted = performance.now()
-    computeParallel(rows, from, today)
-    report[`parallel ${label}`] = {
-      db_ms: Math.round(parallel.dbMs),
-      rows_read: parallel.rowsRead,
-      rows_written: 0,
-      js_ms: Math.round(performance.now() - computeStarted),
     }
   }
   const day = await pipeline([dayStatement(today)], false)

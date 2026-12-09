@@ -1,5 +1,3 @@
-import { z } from 'zod'
-import type { ParallelDimension } from '../constants/dimensions.ts'
 import { idleTimeouts } from '../constants/idle-timeouts.ts'
 import type { Statement } from './db.ts'
 import {
@@ -12,7 +10,6 @@ import {
   type DayActivity,
   type DayDependency,
   type DayFile,
-  type DayParallel,
   type DaySession,
 } from './rollups.ts'
 
@@ -35,7 +32,7 @@ export function readIdle(params: URLSearchParams) {
 }
 
 export function daysStatement(
-  column: 'activity' | 'files' | 'dependencies' | 'sessions' | 'parallel',
+  column: 'activity' | 'files' | 'dependencies' | 'sessions',
   from: string,
   to: string
 ): Statement {
@@ -67,6 +64,11 @@ export function activityRows(days: ArrayLike<unknown>[], idleIndex: number) {
         ai_lines: row.ai_lines,
         ai_input_tokens: row.ai_input_tokens,
         ai_output_tokens: row.ai_output_tokens,
+        parallel_seconds: {
+          project: item(row.parallel_seconds.project, idleIndex),
+          branch: item(row.parallel_seconds.branch, idleIndex),
+          language: item(row.parallel_seconds.language, idleIndex),
+        },
       }))
       .toSorted((a, b) => a.hour - b.hour || b.seconds - a.seconds)
   })
@@ -136,19 +138,6 @@ export function dependencyRows(days: ArrayLike<unknown>[], idleIndex: number) {
   return [...totals.values()].toSorted((a, b) => b.seconds - a.seconds)
 }
 
-export function parallelRows(days: ArrayLike<unknown>[], idleIndex: number, dimension: ParallelDimension) {
-  return days.flatMap((day) => {
-    const date = text(day[0])
-    const parallel: DayParallel[] = unpack(day[1])
-    return item(parallel, idleIndex)[dimension].map((overlap) => ({
-      date,
-      hour: overlap.hour,
-      lanes: overlap.lanes,
-      seconds: overlap.seconds,
-    }))
-  })
-}
-
 export function dayStatement(date: string): Statement {
   return {
     sql: `SELECT time, entity, type, category, project, branch, language, editor, machine, is_write, lineno,
@@ -197,43 +186,4 @@ export function dayHeartbeats(rows: ArrayLike<unknown>[], nextTime: number | nul
       ai_line_changes: heartbeat.ai_line_changes,
     }
   })
-}
-
-export const filtersSchema = z.array(
-  z.object({
-    dimension: z.enum(['project', 'language', 'branch', 'category', 'editor', 'os', 'machine']),
-    value: z.string().nullable(),
-  })
-)
-
-export function parallelStatement(
-  from: string,
-  to: string,
-  filters: z.infer<typeof filtersSchema>,
-  idleMinutes: number,
-  dimension: ParallelDimension
-): Statement {
-  const valuesByColumn = new Map<string, (string | null)[]>()
-  for (const filter of filters) {
-    const values = valuesByColumn.get(filter.dimension) ?? []
-    values.push(filter.value)
-    valuesByColumn.set(filter.dimension, values)
-  }
-  const conditions: string[] = []
-  const args: (string | null)[] = []
-  for (const column of [...valuesByColumn.keys()].toSorted()) {
-    const values = valuesByColumn.get(column) ?? []
-    conditions.push(`(${values.map(() => `${column} IS ?`).join(' OR ')})`)
-    args.push(...values)
-  }
-  return {
-    sql: `SELECT time, lane, project, branch, language FROM (
-        SELECT time, project, branch, language, ${conditions.length === 0 ? '1' : conditions.join(' AND ')} AS keep,
-          LEAD(time) OVER (PARTITION BY ${dimension === 'branch' ? 'project, branch' : dimension} ORDER BY time, id) - time AS lane
-        FROM heartbeats
-        WHERE time BETWEEN unixepoch(?, '-2 days') AND unixepoch(?, '+3 days')
-      )
-      WHERE keep AND lane > 0 AND lane <= ?`,
-    args: [...args, from, to, idleMinutes * 60],
-  }
 }

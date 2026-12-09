@@ -7,25 +7,14 @@ import { EmptyState } from '@/components/empty-state'
 import { Panel } from '@/components/panel'
 import { ParallelSummary } from '@/components/parallel-summary'
 import { Stat, StatGrid } from '@/components/stat'
-import { parallelNouns, type Dimension } from '@/constants/dimensions'
-import { useParallel } from '@/hooks/use-parallel'
-import type { Filter, Range } from '@/types/dashboard'
+import type { Dimension } from '@/constants/dimensions'
+import type { Range } from '@/types/dashboard'
 import { groupSum, sortedEntries, sum } from '@/utils/aggregate'
-import {
-  bucketOf,
-  bucketsFor,
-  formatBucket,
-  granularityFor,
-} from '@/utils/buckets'
+import { bucketOf, bucketsFor, granularityFor } from '@/utils/buckets'
 import { colorFor, cssColor } from '@/utils/colors'
 import { addDays, daysBetween, formatRange, previousRange } from '@/utils/date'
 import { formatDuration, label } from '@/utils/format'
-import { hoursAxis } from '@/utils/hours-axis'
-import {
-  parallelBuckets,
-  parallelSeriesName,
-  timeTooltip,
-} from '@/utils/parallel'
+import { timeBars } from '@/utils/parallel'
 
 function totalBetween(totals: Map<string, number>, from: string, to: string) {
   let total = 0
@@ -48,6 +37,11 @@ function breakdown(
     (row) => row[dimension],
     (row) => row.seconds
   )
+  const parallel = groupSum(
+    rows,
+    (row) => row[dimension],
+    (row) => row.parallel_seconds[dimension]
+  )
   return sortedEntries(
     groupSum(
       rows,
@@ -57,6 +51,7 @@ function breakdown(
   ).map((entry) => ({
     key: entry[0],
     seconds: entry[1],
+    parallel: parallel.get(entry[0]) ?? 0,
     previous: compare ? (previous.get(entry[0]) ?? 0) : null,
   }))
 }
@@ -73,18 +68,10 @@ export function Overview(props: {
   recentRows: ActivityRow[]
   range: Range
   compare: boolean
-  filters: Filter[]
   onFilter: (dimension: Dimension, value: string | null) => void
   onOpenDay: (date: string) => void
 }) {
   const today = props.status.today
-  const parallel = useParallel(
-    props.range,
-    props.filters,
-    'project',
-    props.status.version,
-    props.status.idle_timeout_minutes
-  )
   const recent = useMemo(
     () =>
       groupSum(
@@ -122,107 +109,50 @@ export function Overview(props: {
     )
       .slice(0, 6)
       .map((entry) => entry[0])
-    const series = [
-      ...topProjects.map((project) => ({ project, other: false })),
-      { project: null, other: true },
-    ]
-      .map((item) => {
-        const totals = groupSum(
-          props.rows.filter((row) =>
-            item.other
-              ? !topProjects.includes(row.project)
-              : row.project === item.project
-          ),
-          (row) => bucketOf(row, granularity),
-          (row) => row.seconds
-        )
-        return {
-          type: 'bar',
-          stack: 'total',
-          name: item.other ? 'Other' : label(item.project),
-          color: item.other
-            ? cssColor('--chart-other')
-            : colorFor(item.project),
-          barMaxWidth: 28,
-          data: buckets.map((bucket) => totals.get(bucket) ?? 0),
-        }
-      })
-      .filter((item) => item.data.some((value) => value > 0))
     const previousTotals = groupSum(
       props.previousRows,
       (row) => bucketOf(row, granularity),
       (row) => row.seconds
     )
-    const currentTotals = groupSum(
-      props.rows,
-      (row) => bucketOf(row, granularity),
-      (row) => row.seconds
-    )
-    const parallelTotals = parallelBuckets(parallel.overlaps ?? [], granularity)
-    const parallelSeries = {
-      type: 'line',
-      name: parallelSeriesName,
-      color: cssColor('--foreground'),
-      symbolSize: 5,
-      showSymbol: buckets.length <= 31,
-      lineStyle: { width: 1.5 },
-      z: 10,
-      data: buckets.map((bucket) => parallelTotals.get(bucket)?.seconds ?? 0),
-    }
-    const previousSeries = {
-      type: 'line',
-      name: 'Previous period',
-      color: cssColor('--muted-foreground'),
-      symbol: 'none',
-      lineStyle: { type: 'dashed', width: 1.5 },
-      data: previousBuckets.map((bucket) => previousTotals.get(bucket) ?? 0),
-    }
     return {
       granularity,
       buckets,
-      option: {
-        grid: { left: 8, right: 8, top: 36, bottom: 8, containLabel: true },
-        legend: { top: 0, left: 0, type: 'scroll' },
-        tooltip: {
-          trigger: 'axis',
-          axisPointer: { type: 'shadow' },
-          confine: true,
-          formatter: (
-            params: Parameters<typeof timeTooltip>[0] & { dataIndex: number }[]
-          ) => {
-            const bucket = buckets[params[0]?.dataIndex ?? -1] ?? ''
-            return timeTooltip(
-              params,
-              currentTotals.get(bucket) ?? 0,
-              parallelTotals.get(bucket)
-            )
+      option: timeBars({
+        slices: [
+          ...topProjects.map((project) => ({
+            name: label(project),
+            color: colorFor(project),
+            rows: props.rows.filter((row) => row.project === project),
+          })),
+          {
+            name: 'Other',
+            color: cssColor('--chart-other'),
+            rows: props.rows.filter(
+              (row) => !topProjects.includes(row.project)
+            ),
           },
-        },
-        xAxis: {
-          type: 'category',
-          data: buckets.map((bucket) => formatBucket(bucket, granularity)),
-        },
-        yAxis: hoursAxis(
-          Math.max(
-            0,
-            ...currentTotals.values(),
-            ...(props.compare ? previousTotals.values() : [])
+        ].filter((slice) =>
+          slice.rows.some(
+            (row) => row.seconds > 0 || row.parallel_seconds.project > 0
           )
         ),
-        series: [
-          ...series,
-          ...(parallel.overlaps === null ? [] : [parallelSeries]),
-          ...(props.compare ? [previousSeries] : []),
-        ],
-      },
+        buckets,
+        granularity,
+        parallel: 'project',
+        extraSeries: props.compare
+          ? [
+              {
+                name: 'Previous period',
+                color: cssColor('--muted-foreground'),
+                data: previousBuckets.map(
+                  (bucket) => previousTotals.get(bucket) ?? 0
+                ),
+              },
+            ]
+          : [],
+      }),
     }
-  }, [
-    props.rows,
-    props.previousRows,
-    props.range,
-    props.compare,
-    parallel.overlaps,
-  ])
+  }, [props.rows, props.previousRows, props.range, props.compare])
 
   const last = props.status.last_heartbeat
   const workingNow =
@@ -356,17 +286,17 @@ export function Overview(props: {
             }
             description={
               daily.granularity === 'hour'
-                ? 'By project · the line is parallel time, when 2 or more projects were active at once'
-                : 'By project · the line is parallel time, when 2 or more projects were active at once · click a day to open its timeline'
+                ? 'By project · solid bar is real time · striped bar is parallel time, each project timed from its own heartbeats'
+                : 'By project · solid bar is real time · striped bar is parallel time, each project timed from its own heartbeats · click a day to open its timeline'
             }
           >
             <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_10rem]">
               <ParallelSummary
                 realSeconds={total}
-                overlaps={parallel.overlaps}
-                current={parallel.current}
-                error={parallel.error}
-                noun={parallelNouns.project}
+                parallelSeconds={sum(
+                  props.rows,
+                  (row) => row.parallel_seconds.project
+                )}
               />
               <div className="min-w-0 lg:order-first">
                 <Chart

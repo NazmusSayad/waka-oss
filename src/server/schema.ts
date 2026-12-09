@@ -48,7 +48,6 @@ export const dayCache = sqliteTable(
     files: blob('files').notNull(),
     dependencies: blob('dependencies').notNull(),
     sessions: blob('sessions').notNull(),
-    parallel: blob('parallel').notNull(),
   },
   (table) => [index('day_cache_chain_end').on(table.chain_end)]
 )
